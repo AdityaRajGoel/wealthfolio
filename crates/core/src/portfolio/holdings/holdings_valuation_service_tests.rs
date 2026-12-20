@@ -868,6 +868,37 @@ mod tests {
         );
     }
 
+    // The asset page reads an expired contract still held; one whose expiry
+    // is only in its OCC symbol is worth nothing too, as in the history.
+    #[tokio::test]
+    async fn expired_option_known_only_by_its_occ_symbol_is_worth_nothing() {
+        let (_fx_service, _market_data_service, valuation_service) = setup_test_env();
+
+        let mut holding = create_holding(
+            "h-expired-occ-option",
+            HoldingType::Security,
+            "AAPL200117C00150000",
+            dec!(1),
+            "USD",
+            "USD",
+            Some(dec!(500)),
+            Some("AAPL expired call"),
+        );
+        if let Some(instrument) = holding.instrument.as_mut() {
+            instrument.instrument_type = Some(InstrumentType::Option);
+        }
+        let mut holdings = vec![holding];
+
+        valuation_service
+            .calculate_holdings_live_valuation(&mut holdings)
+            .await
+            .unwrap();
+        let holding = &holdings[0];
+
+        assert_eq!(holding.market_value, MonetaryValue::zero());
+        assert_eq!(holding.unrealized_gain_pct, Some(dec!(-1)));
+    }
+
     #[tokio::test]
     async fn expired_short_option_reports_positive_full_gain_percentage() {
         let (_fx_service, _market_data_service, valuation_service) = setup_test_env();

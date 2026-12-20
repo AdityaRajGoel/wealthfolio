@@ -4,7 +4,8 @@
 -- rule change is not a changed fact. Mark each active account that held such
 -- a contract from the day after its expiration, so the next portfolio update
 -- rewrites them. A contract whose expiration only its OCC symbol gives is
--- marked from the first snapshot that holds it.
+-- marked from the first snapshot that holds it. Tomorrow's UTC date covers
+-- a user whose day is ahead of UTC.
 INSERT INTO projection_state (scope, dirty_from, version)
 SELECT account_id, min(dirty_from), 1
 FROM (
@@ -21,7 +22,7 @@ FROM (
         WHERE UPPER(TRIM(COALESCE(instrument_type, ''))) = 'OPTION'
     ) e ON e.id = p.asset_id
     WHERE CAST(p.quantity AS REAL) <> 0
-      AND coalesce(e.expiration, '0000-01-01') < date('now')
+      AND coalesce(e.expiration, '0000-01-01') < date('now', '+1 day')
       AND s.account_id IN (SELECT id FROM accounts WHERE is_archived = 0)
 )
 GROUP BY account_id

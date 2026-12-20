@@ -317,7 +317,7 @@ impl HoldingsValuationService {
         // --- Handle Expired Options ---
         // Expired options are worth $0. Set market value to zero and realize the loss.
         let today = self.today_in_user_timezone();
-        if is_expired_option(holding.metadata.as_ref(), today) {
+        if is_expired_option(holding, today) {
             debug!(
                 "{}: Option expired. Setting market value to zero.",
                 context_msg
@@ -790,12 +790,29 @@ impl HoldingsValuationService {
     }
 }
 
-/// Returns true if the holding metadata indicates an option contract that has expired.
-fn is_expired_option(metadata: Option<&serde_json::Value>, today: NaiveDate) -> bool {
-    let spec = metadata
+/// Returns true if the holding is an option contract that has expired: by its
+/// metadata, else, for an option, by the date in its OCC symbol, as the
+/// holdings lists and the valuation history read it.
+fn is_expired_option(holding: &Holding, today: NaiveDate) -> bool {
+    let spec = holding
+        .metadata
+        .as_ref()
         .and_then(|m| m.get("option"))
         .and_then(|o| o.get("expiration"))
         .and_then(|v| v.as_str())
-        .and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
+        .and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())
+        .or_else(|| {
+            let instrument = holding
+                .instrument
+                .as_ref()
+                .filter(|i| i.instrument_type == Some(InstrumentType::Option))?;
+            [instrument.symbol.as_str(), instrument.id.as_str()]
+                .into_iter()
+                .find_map(|symbol| {
+                    crate::utils::occ_symbol::parse_occ_symbol(symbol)
+                        .ok()
+                        .map(|parsed| parsed.expiration)
+                })
+        });
     matches!(spec, Some(exp) if exp < today)
 }
