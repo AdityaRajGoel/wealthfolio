@@ -18,7 +18,8 @@ FROM (
         FROM snapshot_positions p
         JOIN holdings_snapshots s ON s.id = p.snapshot_id
         UNION ALL
-        SELECT s.account_id, s.snapshot_date, j.key, json_extract(j.value, '$.quantity')
+        SELECT s.account_id, s.snapshot_date, j.key,
+               CASE WHEN j.type = 'object' THEN json_extract(j.value, '$.quantity') END
         FROM holdings_snapshots s, json_each(s.positions) j
         WHERE json_valid(s.positions)
           AND NOT EXISTS (SELECT 1 FROM snapshot_positions p WHERE p.snapshot_id = s.id)

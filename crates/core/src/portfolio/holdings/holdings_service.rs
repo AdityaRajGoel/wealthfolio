@@ -606,6 +606,7 @@ impl HoldingsService {
                     &[
                         asset_info.instrument_symbol.as_deref().unwrap_or_default(),
                         &asset_info.instrument.symbol,
+                        &asset_info.instrument.id,
                     ],
                     today,
                 )
@@ -3634,6 +3635,43 @@ mod tests {
             assert_eq!(row.gross_return_basis, Some(money(dec!(201), dec!(201))));
             assert_eq!(row.total_gain_pct, Some(dec!(-0.10447761)));
             assert_eq!(row.realized_gain_pct, Some(dec!(-0.4)));
+        }
+
+        /// A long bought at 100 in one account and a short sold at 90 in
+        /// another, both open at 120: +20 and -30. Signed, the open costs
+        /// leave 10 and the -10 reads -100%; counted whole they are 190.
+        #[tokio::test]
+        async fn unrealized_percent_counts_an_open_long_and_short_at_their_whole_cost() {
+            use crate::activities::ACTIVITY_SUBTYPE_POSITION_OPEN;
+            let long = account("long", "CAD", TrackingMode::Transactions);
+            let short = account("short", "CAD", TrackingMode::Transactions);
+            let activities = vec![
+                trade("long-buy", &long.id, ACTIVITY_TYPE_BUY, None, dec!(100), 2),
+                trade(
+                    "short-open",
+                    &short.id,
+                    ACTIVITY_TYPE_SELL,
+                    Some(ACTIVITY_SUBTYPE_POSITION_OPEN),
+                    dec!(90),
+                    3,
+                ),
+            ];
+            let fixture = Fixture::with_quote(activities, Vec::new(), "CAD", dec!(120));
+            let _clock = crate::utils::clock::freeze(fixture.now);
+            let (coordinator, holdings, _) = fixture.services(vec![long.clone(), short.clone()]);
+            run(&coordinator).await;
+            let mut rows = holdings
+                .get_holdings_for_accounts(&[long.id, short.id], "CAD", "portfolio")
+                .await
+                .unwrap();
+            rows.retain(|row| row.holding_type == HoldingType::Security);
+            assert_eq!(rows.len(), 1);
+            let row = &rows[0];
+            assert_eq!(row.unrealized_gain, Some(money(dec!(-10), dec!(-10))));
+            assert_eq!(row.cost_basis, Some(money(dec!(10), dec!(10))));
+            assert_eq!(row.gross_cost_basis, Some(money(dec!(190), dec!(190))));
+            assert_eq!(row.unrealized_gain_pct, Some(dec!(-0.05263158)));
+            assert_eq!(row.total_gain_pct, Some(dec!(-0.05263158)));
         }
 
         /// A long bought at 100 and sold at 110 (+10), then a short sold at

@@ -40,7 +40,8 @@ export const getOptionExpiration = (asset: Asset): string | null => {
       : null;
   const parsedExpiration =
     parseOccSymbol(asset.instrumentSymbol ?? "")?.expiration ??
-    parseOccSymbol(asset.displayCode ?? "")?.expiration;
+    parseOccSymbol(asset.displayCode ?? "")?.expiration ??
+    parseOccSymbol(asset.id)?.expiration;
   return metadataExpiration ?? parsedExpiration ?? null;
 };
 
@@ -53,7 +54,7 @@ export const isExpiredOptionAsset = (asset: Asset, timezone?: string | null): bo
  * The OPTION_EXPIRY activities that close each account's open contracts, long
  * or short. The quantity is the number of contracts, without its sign. An
  * account tracked by holdings takes its positions from its snapshots, which
- * activities do not change, so it gets none.
+ * activities do not change, so it gets none, nor does an account not loaded.
  */
 export const optionExpiryActivities = (
   holdings: Pick<Holding, "accountId" | "quantity" | "localCurrency">[],
@@ -66,7 +67,9 @@ export const optionExpiryActivities = (
     .filter(
       (h) =>
         h.quantity !== 0 &&
-        accounts.find((account) => account.id === h.accountId)?.trackingMode !== "HOLDINGS",
+        accounts.some(
+          (account) => account.id === h.accountId && account.trackingMode !== "HOLDINGS",
+        ),
     )
     .map((h) => ({
       idempotencyKey: newId(),

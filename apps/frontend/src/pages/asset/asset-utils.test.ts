@@ -34,6 +34,11 @@ describe("getOptionExpiration", () => {
       getOptionExpiration(makeAsset({ metadata: { option: { expiration: "2026-05-01" } } })),
     ).toBe("2026-05-01");
     expect(getOptionExpiration(makeAsset())).toBe("2026-04-26");
+    expect(
+      getOptionExpiration(
+        makeAsset({ id: "TSLA260426C00397500", displayCode: "My call", instrumentSymbol: null }),
+      ),
+    ).toBe("2026-04-26");
     expect(getOptionExpiration(makeAsset({ instrumentType: "EQUITY" }))).toBeNull();
   });
 });
@@ -47,6 +52,7 @@ describe("optionExpiryActivities", () => {
         { accountId: "short", quantity: -3, localCurrency: "CAD" },
         { accountId: "closed", quantity: 0, localCurrency: "USD" },
         { accountId: "snapshots", quantity: 1, localCurrency: "USD" },
+        { accountId: "unknown", quantity: 1, localCurrency: "USD" },
       ],
       [
         { id: "long", trackingMode: "TRANSACTIONS" },
