@@ -1,5 +1,5 @@
 import i18n from "i18next";
-import { Asset, ActivityCreate, Holding, LatestQuoteSnapshot } from "@/lib/types";
+import { Account, Asset, ActivityCreate, Holding, LatestQuoteSnapshot } from "@/lib/types";
 import { parseOccSymbol } from "@/lib/occ-symbol";
 import { resolveDisplayTimezone } from "@/lib/utils";
 
@@ -51,16 +51,23 @@ export const isExpiredOptionAsset = (asset: Asset, timezone?: string | null): bo
 
 /**
  * The OPTION_EXPIRY activities that close each account's open contracts, long
- * or short. The quantity is the number of contracts, without its sign.
+ * or short. The quantity is the number of contracts, without its sign. An
+ * account tracked by holdings takes its positions from its snapshots, which
+ * activities do not change, so it gets none.
  */
 export const optionExpiryActivities = (
   holdings: Pick<Holding, "accountId" | "quantity" | "localCurrency">[],
+  accounts: Pick<Account, "id" | "trackingMode">[],
   assetId: string,
   activityDate: string,
   newId: () => string,
 ): ActivityCreate[] =>
   holdings
-    .filter((h) => h.quantity !== 0)
+    .filter(
+      (h) =>
+        h.quantity !== 0 &&
+        accounts.find((account) => account.id === h.accountId)?.trackingMode !== "HOLDINGS",
+    )
     .map((h) => ({
       idempotencyKey: newId(),
       accountId: h.accountId,

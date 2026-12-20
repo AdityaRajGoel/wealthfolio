@@ -3636,6 +3636,64 @@ mod tests {
             assert_eq!(row.realized_gain_pct, Some(dec!(-0.4)));
         }
 
+        /// A long bought at 100 and sold at 110 (+10), then a short sold at
+        /// 100 and covered at 140 (-40), then a long bought at 101 and now
+        /// worth 120 (+19). The two disposed costs cancel when signed; each
+        /// counted whole they are 200, and 301 with the open cost.
+        #[tokio::test]
+        async fn realized_percent_counts_a_sold_long_and_a_covered_short_whole() {
+            use crate::activities::{
+                ACTIVITY_SUBTYPE_POSITION_CLOSE, ACTIVITY_SUBTYPE_POSITION_OPEN,
+            };
+            let both = account("both", "CAD", TrackingMode::Transactions);
+            let activities = vec![
+                trade("long-buy", &both.id, ACTIVITY_TYPE_BUY, None, dec!(100), 2),
+                trade(
+                    "long-sell",
+                    &both.id,
+                    ACTIVITY_TYPE_SELL,
+                    None,
+                    dec!(110),
+                    3,
+                ),
+                trade(
+                    "short-open",
+                    &both.id,
+                    ACTIVITY_TYPE_SELL,
+                    Some(ACTIVITY_SUBTYPE_POSITION_OPEN),
+                    dec!(100),
+                    4,
+                ),
+                trade(
+                    "short-cover",
+                    &both.id,
+                    ACTIVITY_TYPE_BUY,
+                    Some(ACTIVITY_SUBTYPE_POSITION_CLOSE),
+                    dec!(140),
+                    5,
+                ),
+                trade(
+                    "long-again",
+                    &both.id,
+                    ACTIVITY_TYPE_BUY,
+                    None,
+                    dec!(101),
+                    6,
+                ),
+            ];
+            let fixture = Fixture::with_quote(activities, Vec::new(), "CAD", dec!(120));
+            let _clock = crate::utils::clock::freeze(fixture.now);
+            let (coordinator, holdings, _) = fixture.services(vec![both.clone()]);
+            run(&coordinator).await;
+            let row = holding(&holdings, &both.id).await;
+            assert_eq!(row.realized_gain, Some(money(dec!(-30), dec!(-30))));
+            assert_eq!(row.total_gain, Some(money(dec!(-11), dec!(-11))));
+            assert_eq!(row.return_basis, Some(money(dec!(101), dec!(101))));
+            assert_eq!(row.gross_return_basis, Some(money(dec!(301), dec!(301))));
+            assert_eq!(row.realized_gain_pct, Some(dec!(-0.15)));
+            assert_eq!(row.total_gain_pct, Some(dec!(-0.03654485)));
+        }
+
         #[tokio::test]
         async fn return_percent_counts_one_accounts_covered_short_and_later_long_whole() {
             let both = account("both", "CAD", TrackingMode::Transactions);

@@ -917,6 +917,15 @@ mod tests {
         );
         sql(
             &db,
+            "UPDATE assets SET display_code = 'AAPL.X', instrument_symbol = 'AAPLX' WHERE id = 'AAPL'",
+        );
+        assert_eq!(
+            marker(&db, "a:AAPL"),
+            None,
+            "a stock's symbols are not facts the engine reads"
+        );
+        sql(
+            &db,
             "UPDATE assets SET metadata = '{\"contractMultiplier\": 10}' WHERE id = 'AAPL'",
         );
         assert_eq!(dirty(&db, "a:AAPL").as_deref(), Some("0001-01-01"));
@@ -2949,6 +2958,13 @@ mod tests {
                 asset("metadata = '{\"contractMultiplier\": 10, \"option\": {}}'"),
                 aapl.clone(),
             ),
+            // An option's expiration may come from its OCC symbol only.
+            (asset("instrument_type = 'OPTION'"), aapl.clone()),
+            (
+                asset("instrument_symbol = 'AAPL250117C00150000'"),
+                aapl.clone(),
+            ),
+            (asset("display_code = 'AAPL250117C00150000'"), aapl.clone()),
             (fx("instrument_symbol = 'GBP'"), all.clone()),
             (fx("quote_ccy = 'CAD'"), all.clone()),
             (

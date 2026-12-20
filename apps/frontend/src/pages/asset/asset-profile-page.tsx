@@ -537,6 +537,7 @@ export const AssetProfilePage = () => {
       const accountHoldings = await getAssetHoldings(assetId);
       const activities = optionExpiryActivities(
         accountHoldings,
+        accounts,
         assetId,
         (assetProfile && getOptionExpiration(assetProfile)) ??
           new Date().toISOString().split("T")[0],

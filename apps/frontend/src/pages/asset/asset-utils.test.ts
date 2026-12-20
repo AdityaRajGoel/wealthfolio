@@ -46,6 +46,13 @@ describe("optionExpiryActivities", () => {
         { accountId: "long", quantity: 2, localCurrency: "USD" },
         { accountId: "short", quantity: -3, localCurrency: "CAD" },
         { accountId: "closed", quantity: 0, localCurrency: "USD" },
+        { accountId: "snapshots", quantity: 1, localCurrency: "USD" },
+      ],
+      [
+        { id: "long", trackingMode: "TRANSACTIONS" },
+        { id: "short", trackingMode: "TRANSACTIONS" },
+        { id: "closed", trackingMode: "TRANSACTIONS" },
+        { id: "snapshots", trackingMode: "HOLDINGS" },
       ],
       "asset-1",
       "2026-04-26",
