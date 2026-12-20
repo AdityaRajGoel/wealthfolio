@@ -844,6 +844,7 @@ mod tests {
             instrument_type: Some(instrument_type.to_string()),
             contract_multiplier: None,
             alternative: false,
+            option_expiration: None,
         };
         engine_cash_for(
             account,

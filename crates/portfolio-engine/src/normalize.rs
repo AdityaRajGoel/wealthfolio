@@ -553,6 +553,7 @@ fn asset_facts(id: &AssetId, asset: &RawAsset, diagnostics: &mut Vec<Diagnostic>
             Some(_) => InstrumentClass::NotOption,
             None => InstrumentClass::Untyped,
         },
+        option_expiration: asset.option_expiration.filter(|_| is_option),
     }
 }
 

@@ -12,7 +12,14 @@ export type HoldingPerformanceMode = "daily" | "unrealized" | "pnl" | "return";
 
 type HoldingPerformanceValues = Pick<
   Holding,
-  "costBasis" | "unrealizedGain" | "realizedGain" | "totalGain" | "totalReturn" | "returnBasis"
+  | "costBasis"
+  | "unrealizedGain"
+  | "realizedGain"
+  | "totalGain"
+  | "totalReturn"
+  | "returnBasis"
+  | "grossCostBasis"
+  | "grossReturnBasis"
 >;
 
 type HoldingPerformanceModeValues = HoldingPerformanceValues & Pick<Holding, "dayChangePct">;
@@ -24,25 +31,35 @@ function percentFromBasis(amount: number | null, basis: number | null): number |
   return amount === 0 ? 0 : null;
 }
 
+/** The bases a percentage divides by: each long or short side at its whole
+ * cost, so that they do not cancel, or the signed ones from an older server. */
+function percentBases(holding: HoldingPerformanceValues) {
+  if (holding.grossReturnBasis == null) {
+    return { cost: holding.costBasis, total: holding.returnBasis };
+  }
+  return { cost: holding.grossCostBasis, total: holding.grossReturnBasis };
+}
+
 /** Returns the FX-inclusive performance percentage for a base-currency amount. */
 export function getBaseHoldingPerformancePercent(
   holding: HoldingPerformanceValues,
   metric: HoldingPerformanceMetric,
 ): number | null {
+  const bases = percentBases(holding);
   if (metric === "unrealizedGain") {
-    if (holding.unrealizedGain == null || holding.costBasis == null) return null;
-    return percentFromBasis(holding.unrealizedGain.base, holding.costBasis.base);
+    if (holding.unrealizedGain == null || bases.cost == null) return null;
+    return percentFromBasis(holding.unrealizedGain.base, bases.cost.base);
   }
 
   if (metric === "realizedGain") {
-    if (holding.realizedGain == null || holding.returnBasis == null) return null;
-    const disposedBasis = subtractAmounts(holding.returnBasis.base, holding.costBasis?.base);
+    if (holding.realizedGain == null || bases.total == null) return null;
+    const disposedBasis = subtractAmounts(bases.total.base, bases.cost?.base);
     return percentFromBasis(holding.realizedGain.base, disposedBasis);
   }
 
   const amount = metric === "totalReturn" ? holding.totalReturn : holding.totalGain;
-  if (amount == null || holding.returnBasis == null) return null;
-  return percentFromBasis(amount.base, holding.returnBasis.base);
+  if (amount == null || bases.total == null) return null;
+  return percentFromBasis(amount.base, bases.total.base);
 }
 
 /** Selects the percentage matching base-currency values for a performance mode. */

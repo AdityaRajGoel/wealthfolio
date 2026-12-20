@@ -115,6 +115,9 @@ pub struct AssetFacts {
     /// Whether the asset is an option contract, as its instrument type says.
     #[serde(default)]
     pub instrument: InstrumentClass,
+    /// An option contract's last day; after it a position is worth nothing.
+    #[serde(default)]
+    pub option_expiration: Option<chrono::NaiveDate>,
 }
 
 impl AssetFacts {
@@ -129,6 +132,7 @@ impl AssetFacts {
             allows_negative_lots: false,
             requires_explicit_short_intent: false,
             instrument: InstrumentClass::Untyped,
+            option_expiration: None,
         }
     }
 }

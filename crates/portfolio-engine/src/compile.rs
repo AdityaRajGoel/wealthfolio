@@ -725,6 +725,7 @@ mod tests {
                 instrument_type: Some("EQUITY".into()),
                 contract_multiplier: None,
                 alternative: false,
+                option_expiration: None,
             }],
             activities,
             quotes: vec![],

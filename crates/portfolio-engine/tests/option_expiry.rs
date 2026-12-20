@@ -69,3 +69,38 @@ activities:
         );
     }
 }
+
+#[test]
+fn a_contract_held_past_its_expiration_is_worth_nothing() {
+    // The expiry was never recorded: the account still holds the contracts,
+    // and their last quote is from before they expired.
+    let scenario: Scenario = serde_yaml::from_str(
+        r#"
+id: OPTION-HELD-PAST-EXPIRATION
+policy: { base_currency: USD, timezone: UTC, as_of: 2025-01-20 }
+accounts:
+  - { id: acc-1, currency: USD }
+assets:
+  - { id: btg-call, quote_ccy: USD, instrument_type: OPTION, option_expiration: 2025-01-17 }
+activities:
+  - { id: dep, account: acc-1, type: DEPOSIT, date: 2025-01-02T10:00:00Z, amount: 1000 }
+  - { id: buy-call, account: acc-1, type: BUY, date: 2025-01-03T11:00:00Z, asset: btg-call, quantity: 2, unit_price: 3, amount: 600 }
+quotes:
+  - { asset: btg-call, day: 2025-01-10, close: 4 }
+"#,
+    )
+    .unwrap();
+    let pipeline = Pipeline::from_scenario(&scenario);
+
+    assert_eq!(quantity(&pipeline, "btg-call"), Some(Decimal::from(2)));
+    let investment = |day: &str| {
+        pipeline.series[&AccountId::new("acc-1")]
+            .days
+            .iter()
+            .find(|valuation| valuation.date.to_string() == day)
+            .map(|valuation| valuation.investment_market_value)
+    };
+    assert_eq!(investment("2025-01-17"), Some(Decimal::from(800)));
+    assert_eq!(investment("2025-01-18"), Some(Decimal::ZERO));
+    assert_eq!(investment("2025-01-20"), Some(Decimal::ZERO));
+}

@@ -549,6 +549,8 @@ mod tests {
             total_return: None,
             total_return_pct: None,
             return_basis: None,
+            gross_cost_basis: None,
+            gross_return_basis: None,
             source_account_ids: vec![],
             metadata: None,
         }

@@ -329,8 +329,8 @@ impl HoldingsService {
                     })
                 });
             }
-            if let Some(asset_id) = scoped_asset {
-                ids.retain(|id| read.could_hold_asset(id, &asset_id));
+            if let Some(asset_id) = scoped_asset.as_deref() {
+                ids.retain(|id| read.could_hold_asset(id, asset_id));
             }
             read.carry_observed_splits()?;
             let converter = Arc::new(CurrencyConverter::new(std::mem::take(&mut read.fx_rates))?);
@@ -356,6 +356,7 @@ impl HoldingsService {
                     include_closed,
                     detail_asset.as_deref(),
                     aggregate,
+                    scoped_asset.as_deref(),
                 ) {
                     Ok(holdings) => {
                         scope.holdings.extend(holdings);
@@ -435,6 +436,7 @@ impl HoldingsService {
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn prepare_read(
         read: &HoldingsRead,
         converter: &CurrencyConverter,
@@ -443,6 +445,7 @@ impl HoldingsService {
         include_closed: bool,
         lots_asset: Option<&str>,
         aggregate: bool,
+        shown_asset: Option<&str>,
     ) -> Result<Vec<Holding>> {
         if read.accounting_unready(account_id, read.day) {
             return Err(CoreError::HoldingsPending(vec![account_id.to_string()]));
@@ -489,6 +492,7 @@ impl HoldingsService {
             read,
             aggregate,
             converter,
+            shown_asset,
         ))
     }
 
@@ -517,6 +521,7 @@ impl HoldingsService {
         Ok(holdings)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build_live_holdings_from_snapshot(
         latest_snapshot: &snapshot::AccountStateSnapshot,
         base_currency: &str,
@@ -525,6 +530,7 @@ impl HoldingsService {
         captured: &HoldingsRead,
         aggregate: bool,
         converter: &CurrencyConverter,
+        shown_asset: Option<&str>,
     ) -> Vec<Holding> {
         let account_id = latest_snapshot.account_id.as_str();
         let today = captured.day;
@@ -587,7 +593,11 @@ impl HoldingsService {
                 continue;
             };
 
+            // Lists leave out an expired contract still held: its expiry was
+            // never recorded. The read of that one asset keeps it, valued at
+            // zero, so its page can record the expiry.
             if snapshot_pos.quantity != Decimal::ZERO
+                && shown_asset != Some(snapshot_pos.asset_id.as_str())
                 && is_expired_option(
                     asset_info.is_option,
                     asset_info.metadata.as_ref(),
@@ -685,6 +695,8 @@ impl HoldingsService {
                 total_return: None,
                 total_return_pct: None,
                 return_basis: None,
+                gross_cost_basis: None,
+                gross_return_basis: None,
                 day_change: None,
                 day_change_pct: None,
                 prev_close_value: None,
@@ -714,6 +726,11 @@ impl HoldingsService {
                 classifications: None,
             };
 
+            let gross = MonetaryValue::new(
+                Some(amount),
+                super::holdings_accounting::recorded(Some(amount), currency, base_currency),
+            )
+            .abs();
             let holding_view = Holding {
                 id: format!("CASH-{}-{}", account_id, currency),
                 account_id: account_id.to_string(),
@@ -752,6 +769,8 @@ impl HoldingsService {
                     Some(amount),
                     super::holdings_accounting::recorded(Some(amount), currency, base_currency),
                 )),
+                gross_cost_basis: Some(gross.clone()),
+                gross_return_basis: Some(gross),
                 day_change: Some(MonetaryValue::zero()),
                 day_change_pct: Some(Decimal::ZERO),
                 prev_close_value: Some(MonetaryValue::new(
@@ -853,6 +872,7 @@ fn merge_holdings(
                 acc.quantity += holding.quantity;
                 add_monetary(&mut acc.market_value, &holding.market_value);
                 add_optional_monetary(&mut acc.cost_basis, &holding.cost_basis);
+                add_optional_monetary(&mut acc.gross_cost_basis, &holding.gross_cost_basis);
                 add_optional_monetary(&mut acc.unrealized_gain, &holding.unrealized_gain);
                 add_lifetime_returns(acc, &holding);
                 add_optional_monetary(&mut acc.day_change, &holding.day_change);
@@ -903,13 +923,11 @@ fn merge_holdings(
 
     // Recompute percentage fields from the summed local values.
     // The merge loop accumulates monetary values but percentages from the first
-    // account seen are no longer correct for the aggregated position.
+    // account seen are no longer correct for the aggregated position. They
+    // divide by the gross bases, so a short and a long do not cancel.
     for h in result.iter_mut() {
-        let basis_local = h.return_basis.as_ref().and_then(|basis| basis.local);
-        let open_cost_local = h
-            .cost_basis
-            .as_ref()
-            .and_then(|cost_basis| cost_basis.local);
+        let basis_local = percent_basis(h.gross_return_basis.as_ref(), h.return_basis.as_ref());
+        let open_cost_local = percent_basis(h.gross_cost_basis.as_ref(), h.cost_basis.as_ref());
         h.unrealized_gain_pct = h
             .unrealized_gain
             .as_ref()
@@ -954,6 +972,12 @@ pub(super) fn gain_pct(
     }
 }
 
+/// The local amount a percentage divides by: the gross basis, or the signed
+/// one for a row built without it.
+fn percent_basis(gross: Option<&MonetaryValue>, signed: Option<&MonetaryValue>) -> Option<Decimal> {
+    gross.or(signed).and_then(|basis| basis.local)
+}
+
 pub(super) fn refresh_total_return(holding: &mut Holding) {
     if holding.total_gain.is_none() {
         let mut total_gain = MonetaryValue::zero();
@@ -971,7 +995,10 @@ pub(super) fn refresh_total_return(holding: &mut Holding) {
         }
     }
 
-    let basis_local = holding.return_basis.as_ref().and_then(|basis| basis.local);
+    let basis_local = percent_basis(
+        holding.gross_return_basis.as_ref(),
+        holding.return_basis.as_ref(),
+    );
     if let Some(total_gain) = &holding.total_gain {
         holding.total_gain_pct = gain_pct(total_gain.local, basis_local);
     }
@@ -1060,6 +1087,7 @@ fn add_lifetime_returns(acc: &mut Holding, other: &Holding) {
     add_optional_monetary(&mut acc.income, &other.income);
     add_optional_monetary(&mut acc.total_return, &other.total_return);
     add_optional_monetary(&mut acc.return_basis, &other.return_basis);
+    add_optional_monetary(&mut acc.gross_return_basis, &other.gross_return_basis);
 }
 
 fn apply_factor_to_monetary_value(value: &mut MonetaryValue, factor: Decimal) {
@@ -1108,6 +1136,8 @@ fn normalize_holding_currency(holding: &mut Holding) {
         apply_factor_to_optional_monetary_value(&mut holding.income, factor);
         apply_factor_to_optional_monetary_value(&mut holding.total_return, factor);
         apply_factor_to_optional_monetary_value(&mut holding.return_basis, factor);
+        apply_factor_to_optional_monetary_value(&mut holding.gross_cost_basis, factor);
+        apply_factor_to_optional_monetary_value(&mut holding.gross_return_basis, factor);
         apply_factor_to_optional_monetary_value(&mut holding.day_change, factor);
         apply_factor_to_optional_monetary_value(&mut holding.prev_close_value, factor);
         if let Some(lots) = holding.lots.as_mut() {
@@ -1533,6 +1563,8 @@ impl HoldingsServiceTrait for HoldingsService {
                 total_return: None,
                 total_return_pct: None,
                 return_basis: None,
+                gross_cost_basis: None,
+                gross_return_basis: None,
                 day_change: None,
                 day_change_pct: None,
                 prev_close_value: None,
@@ -1585,6 +1617,8 @@ impl HoldingsServiceTrait for HoldingsService {
                 total_return: None,
                 total_return_pct: None,
                 return_basis: None,
+                gross_cost_basis: None,
+                gross_return_basis: None,
                 day_change: None,
                 day_change_pct: None,
                 prev_close_value: None,
@@ -2804,9 +2838,19 @@ mod tests {
                 currency: &str,
                 price: Decimal,
             ) -> Self {
-                let now = "2025-01-15T12:00:00Z".parse().unwrap();
                 let mut asset = test_asset(ASSET_ID, "CAD", InstrumentType::Equity);
                 asset.quote_ccy = currency.into();
+                Self::with_asset(activities, rates, asset, price)
+            }
+
+            fn with_asset(
+                activities: Vec<Activity>,
+                rates: Vec<ExchangeRate>,
+                mut asset: Asset,
+                price: Decimal,
+            ) -> Self {
+                let now = "2025-01-15T12:00:00Z".parse().unwrap();
+                let currency = asset.quote_ccy.clone();
                 asset.is_active = true;
                 let activity_ids = activities
                     .iter()
@@ -2821,7 +2865,7 @@ mod tests {
                         asset_id: ASSET_ID.into(),
                         timestamp: now,
                         close: price,
-                        currency: currency.into(),
+                        currency,
                         ..Default::default()
                     }],
                     vec![asset],
@@ -3505,6 +3549,144 @@ mod tests {
                 open_row_after_one_account_closed(closed, transfer, "USD", "USD", dec!(110)).await;
             assert_eq!(row.total_gain, Some(money(dec!(10), dec!(20))));
             assert_eq!(row.return_basis, Some(money(dec!(100), dec!(200))));
+        }
+
+        fn trade(
+            id: &str,
+            account: &str,
+            activity_type: &str,
+            subtype: Option<&str>,
+            price: Decimal,
+            day: u32,
+        ) -> Activity {
+            let mut activity = test_income_activity(
+                id,
+                account,
+                Some(ASSET_ID),
+                activity_type,
+                price,
+                "CAD",
+                NaiveDate::from_ymd_opt(2025, 1, day).unwrap(),
+            );
+            activity.subtype = subtype.map(str::to_string);
+            activity.quantity = Some(dec!(1));
+            activity.unit_price = Some(price);
+            activity
+        }
+
+        /// A short sold at 100 and covered at 140 (-40), and a long bought at
+        /// 101 and now worth 120 (+19). Signed, the bases cancel to 1 and the
+        /// -21 reads -2,100%; each side counted whole makes it -21 on 201.
+        fn short_covered_then_long(short: &str, long: &str) -> Vec<Activity> {
+            use crate::activities::{
+                ACTIVITY_SUBTYPE_POSITION_CLOSE, ACTIVITY_SUBTYPE_POSITION_OPEN,
+            };
+            vec![
+                trade(
+                    "short-open",
+                    short,
+                    ACTIVITY_TYPE_SELL,
+                    Some(ACTIVITY_SUBTYPE_POSITION_OPEN),
+                    dec!(100),
+                    2,
+                ),
+                trade(
+                    "short-cover",
+                    short,
+                    ACTIVITY_TYPE_BUY,
+                    Some(ACTIVITY_SUBTYPE_POSITION_CLOSE),
+                    dec!(140),
+                    3,
+                ),
+                trade("long-buy", long, ACTIVITY_TYPE_BUY, None, dec!(101), 4),
+            ]
+        }
+
+        #[tokio::test]
+        async fn return_percent_counts_a_covered_short_and_a_long_at_their_whole_cost() {
+            let short = account("short", "CAD", TrackingMode::Transactions);
+            let long = account("long", "CAD", TrackingMode::Transactions);
+            let fixture = Fixture::with_quote(
+                short_covered_then_long(&short.id, &long.id),
+                Vec::new(),
+                "CAD",
+                dec!(120),
+            );
+            let _clock = crate::utils::clock::freeze(fixture.now);
+            let (coordinator, holdings, _) = fixture.services(vec![short.clone(), long.clone()]);
+            run(&coordinator).await;
+            let mut rows = holdings
+                .get_holdings_for_accounts(&[short.id, long.id], "CAD", "portfolio")
+                .await
+                .unwrap();
+            rows.retain(|row| row.holding_type == HoldingType::Security);
+            assert_eq!(rows.len(), 1);
+            let row = &rows[0];
+            assert_eq!(row.total_gain, Some(money(dec!(-21), dec!(-21))));
+            // The signed basis keeps its meaning: open cost plus disposed cost.
+            assert_eq!(row.return_basis, Some(money(dec!(1), dec!(1))));
+            assert_eq!(row.gross_return_basis, Some(money(dec!(201), dec!(201))));
+            assert_eq!(row.total_gain_pct, Some(dec!(-0.10447761)));
+            assert_eq!(row.realized_gain_pct, Some(dec!(-0.4)));
+        }
+
+        #[tokio::test]
+        async fn return_percent_counts_one_accounts_covered_short_and_later_long_whole() {
+            let both = account("both", "CAD", TrackingMode::Transactions);
+            let fixture = Fixture::with_quote(
+                short_covered_then_long(&both.id, &both.id),
+                Vec::new(),
+                "CAD",
+                dec!(120),
+            );
+            let _clock = crate::utils::clock::freeze(fixture.now);
+            let (coordinator, holdings, _) = fixture.services(vec![both.clone()]);
+            run(&coordinator).await;
+            let row = holding(&holdings, &both.id).await;
+            assert_eq!(row.total_gain, Some(money(dec!(-21), dec!(-21))));
+            assert_eq!(row.return_basis, Some(money(dec!(1), dec!(1))));
+            assert_eq!(row.gross_return_basis, Some(money(dec!(201), dec!(201))));
+            assert_eq!(row.total_gain_pct, Some(dec!(-0.10447761)));
+            assert_eq!(row.realized_gain_pct, Some(dec!(-0.4)));
+        }
+
+        /// A call bought for 500 that expired on 2025-01-10 with no expiry
+        /// recorded. Its last quote, 8, was taken after the expiry.
+        fn expired_call_fixture(account: &str) -> Fixture {
+            let mut asset = test_asset(ASSET_ID, "CAD", InstrumentType::Option);
+            asset.quote_ccy = "CAD".into();
+            asset.metadata = Some(json!({ "option": { "expiration": "2025-01-10" } }));
+            let mut purchase = buy(account, "CAD", dec!(5));
+            purchase.amount = Some(dec!(500));
+            Fixture::with_asset(vec![purchase], Vec::new(), asset, dec!(8))
+        }
+
+        // Lists leave the contract out; the asset's own read keeps it, so its
+        // page finds the position to record the expiry against.
+        #[tokio::test]
+        async fn asset_read_keeps_an_expired_option_still_held() {
+            let account = account("options", "CAD", TrackingMode::Transactions);
+            let fixture = expired_call_fixture(&account.id);
+            let _clock = crate::utils::clock::freeze(fixture.now);
+            let (coordinator, holdings, _) = fixture.services(vec![account.clone()]);
+            run(&coordinator).await;
+
+            let listed = holdings.get_holdings(&account.id, "CAD").await.unwrap();
+            assert!(listed.iter().all(|row| row
+                .instrument
+                .as_ref()
+                .is_none_or(|instrument| instrument.id != ASSET_ID)));
+
+            let scope = holdings
+                .get_asset_holdings_scope(std::slice::from_ref(&account.id), ASSET_ID, "CAD")
+                .await
+                .unwrap();
+            assert_eq!(scope.holdings.len(), 1);
+            let row = &scope.holdings[0];
+            assert_eq!(row.quantity, dec!(1));
+            assert_eq!(row.market_value, money(dec!(0), dec!(0)));
+            assert_eq!(row.unrealized_gain, Some(money(dec!(-500), dec!(-500))));
+            assert_eq!(row.total_gain_pct, Some(dec!(-1)));
         }
 
         /// Issue #3049: only the latest calculated snapshot keeps a closed
@@ -6752,6 +6934,8 @@ mod tests {
             total_return: Some(MonetaryValue::new(dec!(100), dec!(1))),
             total_return_pct: Some(dec!(0.033333333333333333)),
             return_basis: Some(MonetaryValue::new(dec!(3000), dec!(30))),
+            gross_cost_basis: None,
+            gross_return_basis: None,
             day_change: Some(MonetaryValue::new(dec!(-44), dec!(-0.44))),
             day_change_pct: Some(dec!(-0.014)),
             prev_close_value: Some(MonetaryValue::new(dec!(3134), dec!(31.34))),
@@ -6852,6 +7036,8 @@ mod tests {
             total_return: Some(MonetaryValue::zero()),
             total_return_pct: Some(Decimal::ZERO),
             return_basis: Some(MonetaryValue::new(dec!(1000), dec!(10))),
+            gross_cost_basis: None,
+            gross_return_basis: None,
             day_change: Some(MonetaryValue::new(dec!(0), dec!(0))),
             day_change_pct: Some(Decimal::ZERO),
             prev_close_value: Some(MonetaryValue::new(dec!(1000), dec!(10))),

@@ -1,0 +1,30 @@
+-- An option contract still held after its expiration is now worth nothing:
+-- its expiry was never recorded. It used to keep its last quote. Stored
+-- valuations keep the old values until their days are valued again, and a
+-- rule change is not a changed fact. Mark each active account that held such
+-- a contract from the day after its expiration, so the next portfolio update
+-- rewrites them. A contract whose expiration only its OCC symbol gives is
+-- marked from the first snapshot that holds it.
+INSERT INTO projection_state (scope, dirty_from, version)
+SELECT account_id, min(dirty_from), 1
+FROM (
+    SELECT s.account_id,
+           coalesce(date(e.expiration, '+1 day'), s.snapshot_date) AS dirty_from
+    FROM snapshot_positions p
+    JOIN holdings_snapshots s ON s.id = p.snapshot_id
+    JOIN (
+        SELECT id,
+               CASE WHEN json_valid(metadata)
+                    THEN date(json_extract(metadata, '$.option.expiration'))
+               END AS expiration
+        FROM assets
+        WHERE UPPER(TRIM(COALESCE(instrument_type, ''))) = 'OPTION'
+    ) e ON e.id = p.asset_id
+    WHERE CAST(p.quantity AS REAL) <> 0
+      AND coalesce(e.expiration, '0000-01-01') < date('now')
+      AND s.account_id IN (SELECT id FROM accounts WHERE is_archived = 0)
+)
+GROUP BY account_id
+ON CONFLICT (scope) DO UPDATE SET
+    dirty_from = min(coalesce(projection_state.dirty_from, excluded.dirty_from), excluded.dirty_from),
+    version = projection_state.version + 1;

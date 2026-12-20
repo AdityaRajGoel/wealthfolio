@@ -88,6 +88,38 @@ describe("getAssetProfileHolding", () => {
     expect(result?.totalReturnPct).toBe(270 / 1200);
   });
 
+  it("divides by each side's whole cost when a covered short sits beside a long", () => {
+    const result = getAssetProfileHolding(
+      [
+        position({
+          costBasis: { local: 101, base: 101 },
+          unrealizedGain: { local: 19, base: 19 },
+          totalGain: { local: 19, base: 19 },
+          totalReturn: { local: 19, base: 19 },
+          returnBasis: { local: 101, base: 101 },
+          grossCostBasis: { local: 101, base: 101 },
+          grossReturnBasis: { local: 101, base: 101 },
+          income: { local: 0, base: 0 },
+        }),
+        closed({
+          realizedGain: { local: -40, base: -40 },
+          totalGain: { local: -40, base: -40 },
+          totalReturn: { local: -40, base: -40 },
+          returnBasis: { local: -100, base: -100 },
+          grossCostBasis: { local: 0, base: 0 },
+          grossReturnBasis: { local: 100, base: 100 },
+          income: { local: 0, base: 0 },
+        }),
+      ],
+      "asset-1",
+    );
+
+    expect(result?.returnBasis).toEqual({ local: 1, base: 1 });
+    expect(result?.grossReturnBasis).toEqual({ local: 201, base: 201 });
+    expect(result?.totalGainPct).toBe(-21 / 201);
+    expect(result?.realizedGainPct).toBe(-0.4);
+  });
+
   it("preserves single open or closed positions and handles an unheld asset", () => {
     const open = position();
     const historical = closed();

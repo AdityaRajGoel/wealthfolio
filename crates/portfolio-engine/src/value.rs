@@ -735,6 +735,19 @@ impl<'a> Valuer<'a> {
                 continue;
             }
             basis_status = basis_status.combine(position.basis_status());
+            // An option contract still held after its last day expired
+            // worthless, whatever its last quote: its expiry was not recorded.
+            let expired = self
+                .resolved
+                .facts
+                .assets
+                .get(asset)
+                .and_then(|facts| facts.option_expiration)
+                .is_some_and(|last_day| day > last_day);
+            if expired {
+                priced += 1;
+                continue;
+            }
             let Some(quote) = surfaces.quotes.latest_on_or_before(asset, day) else {
                 // No observation yet: the position is worth its book cost,
                 // the cost basis the day reports for it, until a quote prices

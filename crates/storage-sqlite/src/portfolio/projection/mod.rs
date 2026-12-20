@@ -2503,6 +2503,107 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_expired_option_migration_marks_accounts_from_the_day_after_expiry() {
+        use diesel::connection::SimpleConnection;
+        let db = setup();
+        let accounts = [
+            ("acc-held", 0),
+            ("acc-occ", 0),
+            ("acc-earlier", 0),
+            ("acc-sold", 0),
+            ("acc-open", 0),
+            ("acc-stock", 0),
+            ("acc-archived", 1),
+        ];
+        for (id, archived) in accounts {
+            sql(
+                &db,
+                &format!(
+                    "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active, \
+                     created_at, updated_at, tracking_mode, is_archived) \
+                     VALUES ('{id}', '{id}', 'SECURITIES', 'USD', 0, 1, datetime('now'), datetime('now'), \
+                     'TRANSACTIONS', {archived})"
+                ),
+            );
+        }
+        for (id, instrument_type, metadata) in [
+            (
+                "call",
+                "'OPTION'",
+                "'{\"option\":{\"expiration\":\"2025-01-17\"}}'",
+            ),
+            ("occ-call", "'OPTION'", "NULL"),
+            (
+                "open-call",
+                "'OPTION'",
+                "'{\"option\":{\"expiration\":\"2999-01-15\"}}'",
+            ),
+            (
+                "stock",
+                "'EQUITY'",
+                "'{\"option\":{\"expiration\":\"2025-01-17\"}}'",
+            ),
+        ] {
+            sql(
+                &db,
+                &format!(
+                    "INSERT INTO assets (id, kind, instrument_type, metadata, quote_ccy, quote_mode, \
+                     is_active, created_at, updated_at) \
+                     VALUES ('{id}', 'INVESTMENT', {instrument_type}, {metadata}, 'USD', 'MARKET', 1, \
+                     datetime('now'), datetime('now'))"
+                ),
+            );
+        }
+        for (account, asset, day, quantity) in [
+            ("acc-held", "call", "2025-01-03", "2"),
+            ("acc-occ", "occ-call", "2025-01-05", "1"),
+            ("acc-earlier", "call", "2025-01-03", "2"),
+            ("acc-sold", "call", "2025-01-03", "0"),
+            ("acc-open", "open-call", "2025-01-03", "1"),
+            ("acc-stock", "stock", "2025-01-03", "5"),
+            ("acc-archived", "call", "2025-01-03", "2"),
+        ] {
+            sql(
+                &db,
+                &format!(
+                    "INSERT INTO holdings_snapshots (id, account_id, snapshot_date, currency) \
+                     VALUES ('{account}-{day}', '{account}', '{day}', 'USD')"
+                ),
+            );
+            sql(
+                &db,
+                &format!(
+                    "INSERT INTO snapshot_positions (snapshot_id, asset_id, quantity, average_cost, \
+                     total_cost_basis, currency, inception_date, created_at, last_updated) \
+                     VALUES ('{account}-{day}', '{asset}', '{quantity}', '3', '6', 'USD', '{day}', \
+                     datetime('now'), datetime('now'))"
+                ),
+            );
+        }
+        consume_all(&db).await;
+        // acc-earlier is already waiting from an earlier day than the expiry.
+        sql(
+            &db,
+            "INSERT INTO projection_state (scope, dirty_from, version) VALUES ('acc-earlier', '2025-01-01', 1) \
+             ON CONFLICT (scope) DO UPDATE SET dirty_from = '2025-01-01', version = version + 1",
+        );
+
+        let mut conn = get_connection(&db.pool).unwrap();
+        conn.batch_execute(include_str!(
+            "../../../migrations/2026-12-20-000001_value_expired_options_at_zero/up.sql"
+        ))
+        .unwrap();
+
+        assert_eq!(dirty(&db, "acc-held").as_deref(), Some("2025-01-18"));
+        assert_eq!(dirty(&db, "acc-occ").as_deref(), Some("2025-01-05"));
+        assert_eq!(dirty(&db, "acc-earlier").as_deref(), Some("2025-01-01"));
+        assert_eq!(dirty(&db, "acc-sold"), None);
+        assert_eq!(dirty(&db, "acc-open"), None);
+        assert_eq!(dirty(&db, "acc-stock"), None);
+        assert_eq!(dirty(&db, "acc-archived"), None);
+    }
+
+    #[tokio::test]
     async fn the_historical_broker_date_backfill_normalizes_unmodified_non_crypto_rows_only() {
         use diesel::sql_types::Text;
         use diesel::{QueryableByName, RunQueryDsl};
