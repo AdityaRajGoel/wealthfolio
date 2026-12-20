@@ -2,7 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AssetKind } from "@/lib/constants";
 import type { Asset } from "@/lib/types";
-import { getNoQuoteReasonText, isExpiredOptionAsset, toParsedAsset } from "./asset-utils";
+import {
+  getNoQuoteReasonText,
+  getOptionExpiration,
+  isExpiredOptionAsset,
+  optionExpiryActivities,
+  toParsedAsset,
+} from "./asset-utils";
 
 const makeAsset = (overrides: Partial<Asset> = {}): Asset => ({
   id: "asset-1",
@@ -20,6 +26,45 @@ const makeAsset = (overrides: Partial<Asset> = {}): Asset => ({
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe("getOptionExpiration", () => {
+  it("dates the expiry by the metadata, else by the OCC symbol", () => {
+    expect(
+      getOptionExpiration(makeAsset({ metadata: { option: { expiration: "2026-05-01" } } })),
+    ).toBe("2026-05-01");
+    expect(getOptionExpiration(makeAsset())).toBe("2026-04-26");
+    expect(getOptionExpiration(makeAsset({ instrumentType: "EQUITY" }))).toBeNull();
+  });
+});
+
+describe("optionExpiryActivities", () => {
+  it("closes long and short contracts by their unsigned count", () => {
+    let n = 0;
+    const activities = optionExpiryActivities(
+      [
+        { accountId: "long", quantity: 2, localCurrency: "USD" },
+        { accountId: "short", quantity: -3, localCurrency: "CAD" },
+        { accountId: "closed", quantity: 0, localCurrency: "USD" },
+      ],
+      "asset-1",
+      "2026-04-26",
+      () => `id-${++n}`,
+    );
+
+    expect(activities).toEqual([
+      expect.objectContaining({
+        idempotencyKey: "id-1",
+        accountId: "long",
+        subtype: "OPTION_EXPIRY",
+        activityDate: "2026-04-26",
+        asset: { id: "asset-1" },
+        quantity: "2",
+        currency: "USD",
+      }),
+      expect.objectContaining({ accountId: "short", quantity: "3", currency: "CAD" }),
+    ]);
+  });
 });
 
 describe("isExpiredOptionAsset", () => {

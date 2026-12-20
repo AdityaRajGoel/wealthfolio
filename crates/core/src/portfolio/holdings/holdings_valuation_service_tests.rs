@@ -535,6 +535,7 @@ mod tests {
             price: None,                                              // To be calculated
             purchase_price: None,
             translate_observed_basis: true,
+            option_expiration: None,
             fx_rate: None,             // To be calculated
             unrealized_gain: None,     // To be calculated
             unrealized_gain_pct: None, // To be calculated

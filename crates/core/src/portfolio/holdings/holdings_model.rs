@@ -151,6 +151,10 @@ pub struct Holding {
     /// Observed snapshots provide a native-currency cost, not an acquisition-FX book.
     #[serde(skip)]
     pub translate_observed_basis: bool,
+    /// An option's expiration, as `Asset::option_expiration` reads it, for the
+    /// live valuation to price a contract held past it at zero.
+    #[serde(skip)]
+    pub option_expiration: Option<NaiveDate>,
 
     // Current valuation
     pub market_value: MonetaryValue,

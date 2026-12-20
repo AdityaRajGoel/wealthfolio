@@ -1,5 +1,5 @@
 import i18n from "i18next";
-import { Asset, LatestQuoteSnapshot } from "@/lib/types";
+import { Asset, ActivityCreate, Holding, LatestQuoteSnapshot } from "@/lib/types";
 import { parseOccSymbol } from "@/lib/occ-symbol";
 import { resolveDisplayTimezone } from "@/lib/utils";
 
@@ -27,12 +27,12 @@ const getDateStringInTimezone = (timezone?: string | null): string => {
   return `${year}-${month}-${day}`;
 };
 
-export const isExpiredOptionAsset = (asset: Asset, timezone?: string | null): boolean => {
+/** An option's expiration (YYYY-MM-DD): from its metadata, else its OCC symbol. */
+export const getOptionExpiration = (asset: Asset): string | null => {
   if (asset.instrumentType !== "OPTION") {
-    return false;
+    return null;
   }
 
-  const today = getDateStringInTimezone(timezone);
   const option = asset.metadata?.option as { expiration?: unknown } | undefined;
   const metadataExpiration =
     typeof option?.expiration === "string" && /^\d{4}-\d{2}-\d{2}$/.test(option.expiration)
@@ -41,10 +41,38 @@ export const isExpiredOptionAsset = (asset: Asset, timezone?: string | null): bo
   const parsedExpiration =
     parseOccSymbol(asset.instrumentSymbol ?? "")?.expiration ??
     parseOccSymbol(asset.displayCode ?? "")?.expiration;
-  const expiration = metadataExpiration ?? parsedExpiration;
-
-  return !!expiration && expiration < today;
+  return metadataExpiration ?? parsedExpiration ?? null;
 };
+
+export const isExpiredOptionAsset = (asset: Asset, timezone?: string | null): boolean => {
+  const expiration = getOptionExpiration(asset);
+  return !!expiration && expiration < getDateStringInTimezone(timezone);
+};
+
+/**
+ * The OPTION_EXPIRY activities that close each account's open contracts, long
+ * or short. The quantity is the number of contracts, without its sign.
+ */
+export const optionExpiryActivities = (
+  holdings: Pick<Holding, "accountId" | "quantity" | "localCurrency">[],
+  assetId: string,
+  activityDate: string,
+  newId: () => string,
+): ActivityCreate[] =>
+  holdings
+    .filter((h) => h.quantity !== 0)
+    .map((h) => ({
+      idempotencyKey: newId(),
+      accountId: h.accountId,
+      activityType: "ADJUSTMENT",
+      subtype: "OPTION_EXPIRY",
+      activityDate,
+      asset: { id: assetId },
+      quantity: String(Math.abs(h.quantity)),
+      unitPrice: "0",
+      fee: "0",
+      currency: h.localCurrency,
+    }));
 
 export const isStaleQuote = (snapshot?: LatestQuoteSnapshot, asset?: ParsedAsset): boolean => {
   if (!snapshot || asset?.isActive === false) {

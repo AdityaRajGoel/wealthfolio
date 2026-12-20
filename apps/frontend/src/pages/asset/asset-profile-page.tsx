@@ -1,5 +1,5 @@
 import { getCategoryLabel } from "@/lib/taxonomy-labels";
-import { isExpiredOptionAsset } from "./asset-utils";
+import { getOptionExpiration, isExpiredOptionAsset, optionExpiryActivities } from "./asset-utils";
 import { createActivity, getAssetHoldings, getAssetLots, searchActivities } from "@/adapters";
 import { ActionPalette, type ActionPaletteGroup } from "@/components/action-palette";
 import { AssetLogoDialog } from "@/components/asset-logo/asset-logo-dialog";
@@ -525,10 +525,9 @@ export const AssetProfilePage = () => {
     return option;
   }, [assetProfile]);
 
-  const isExpiredOption =
-    optionSpec?.expiration && assetProfile
-      ? isExpiredOptionAsset(assetProfile, settings?.timezone)
-      : false;
+  const isExpiredOption = assetProfile
+    ? isExpiredOptionAsset(assetProfile, settings?.timezone)
+    : false;
 
   const [confirmExpiryOpen, setConfirmExpiryOpen] = useState(false);
   const queryClient = useQueryClient();
@@ -536,22 +535,17 @@ export const AssetProfilePage = () => {
   const confirmExpiryMutation = useMutation({
     mutationFn: async () => {
       const accountHoldings = await getAssetHoldings(assetId);
-      const nonZeroHoldings = accountHoldings.filter((h) => h.quantity > 0);
-      if (nonZeroHoldings.length === 0) throw new Error(t("asset:profile.no_open_positions"));
+      const activities = optionExpiryActivities(
+        accountHoldings,
+        assetId,
+        (assetProfile && getOptionExpiration(assetProfile)) ??
+          new Date().toISOString().split("T")[0],
+        () => generateId("option-expiry"),
+      );
+      if (activities.length === 0) throw new Error(t("asset:profile.no_open_positions"));
 
-      for (const h of nonZeroHoldings) {
-        await createActivity({
-          idempotencyKey: generateId("option-expiry"),
-          accountId: h.accountId,
-          activityType: "ADJUSTMENT",
-          subtype: "OPTION_EXPIRY",
-          activityDate: optionSpec?.expiration ?? new Date().toISOString().split("T")[0],
-          asset: { id: assetId },
-          quantity: String(h.quantity),
-          unitPrice: "0",
-          fee: "0",
-          currency: h.localCurrency,
-        });
+      for (const activity of activities) {
+        await createActivity(activity);
       }
     },
     onSuccess: () => {

@@ -550,6 +550,7 @@ mod tests {
             local_currency: currency.to_string(),
             base_currency: currency.to_string(),
             translate_observed_basis: false,
+            option_expiration: None,
             fx_rate: None,
             market_value: MonetaryValue::new(amount, amount),
             cost_basis: None,

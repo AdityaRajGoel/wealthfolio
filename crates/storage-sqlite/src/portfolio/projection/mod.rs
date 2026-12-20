@@ -2514,6 +2514,8 @@ mod tests {
             ("acc-open", 0),
             ("acc-stock", 0),
             ("acc-archived", 1),
+            ("acc-json", 0),
+            ("acc-json-sold", 0),
         ];
         for (id, archived) in accounts {
             sql(
@@ -2580,6 +2582,18 @@ mod tests {
                 ),
             );
         }
+        // Snapshots written before the relational table keep their positions
+        // in JSON only, with the quantity as a number or a string.
+        for (account, quantity) in [("acc-json", "2"), ("acc-json-sold", "\"0\"")] {
+            sql(
+                &db,
+                &format!(
+                    "INSERT INTO holdings_snapshots (id, account_id, snapshot_date, currency, positions) \
+                     VALUES ('{account}-2025-01-03', '{account}', '2025-01-03', 'USD', \
+                     '{{\"call\":{{\"assetId\":\"call\",\"quantity\":{quantity}}}}}')"
+                ),
+            );
+        }
         consume_all(&db).await;
         // acc-earlier is already waiting from an earlier day than the expiry.
         sql(
@@ -2601,6 +2615,8 @@ mod tests {
         assert_eq!(dirty(&db, "acc-open"), None);
         assert_eq!(dirty(&db, "acc-stock"), None);
         assert_eq!(dirty(&db, "acc-archived"), None);
+        assert_eq!(dirty(&db, "acc-json").as_deref(), Some("2025-01-18"));
+        assert_eq!(dirty(&db, "acc-json-sold"), None);
     }
 
     #[tokio::test]
