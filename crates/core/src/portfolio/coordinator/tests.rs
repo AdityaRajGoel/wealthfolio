@@ -1466,7 +1466,6 @@ async fn a_zero_close_is_not_a_price_for_the_total_or_the_holdings_list() {
             price: None,
             purchase_price: None,
             translate_observed_basis: false,
-            option_expiration: None,
             fx_rate: None,
             unrealized_gain: None,
             unrealized_gain_pct: None,

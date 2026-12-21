@@ -523,7 +523,6 @@ impl Asset {
         )
     }
 
-    /// Get option metadata if this is an option (instrument_type = OPTION)
     /// An option contract's expiration: its metadata's `option.expiration`,
     /// else the date in its OCC symbol. None for anything but an option.
     pub fn option_expiration(&self) -> Option<chrono::NaiveDate> {
@@ -552,6 +551,7 @@ impl Asset {
             })
     }
 
+    /// Get option metadata if this is an option (instrument_type = OPTION)
     pub fn option_spec(&self) -> Option<OptionSpec> {
         if !self.is_option() {
             return None;

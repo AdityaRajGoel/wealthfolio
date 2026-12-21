@@ -370,7 +370,6 @@ mod tests {
             local_currency: "USD".to_string(),
             base_currency: "CAD".to_string(),
             translate_observed_basis: false,
-            option_expiration: None,
             fx_rate: None,
             market_value: MonetaryValue::new(Decimal::from(80), Decimal::from(100)),
             cost_basis: None,

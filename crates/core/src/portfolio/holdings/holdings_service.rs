@@ -210,7 +210,6 @@ struct AssetInfo {
     kind: AssetKind,
     metadata: Option<Value>,
     purchase_price: Option<Decimal>,
-    option_expiration: Option<NaiveDate>,
 }
 
 fn is_expired_option(
@@ -575,7 +574,6 @@ impl HoldingsService {
                     instrument,
                     instrument_symbol: asset.instrument_symbol.clone(),
                     is_option: asset.instrument_type == Some(InstrumentType::Option),
-                    option_expiration: asset.option_expiration(),
                     kind: asset.kind,
                     metadata,
                     purchase_price,
@@ -606,7 +604,6 @@ impl HoldingsService {
                     &[
                         asset_info.instrument_symbol.as_deref().unwrap_or_default(),
                         &asset_info.instrument.symbol,
-                        &asset_info.instrument.id,
                     ],
                     today,
                 )
@@ -683,7 +680,6 @@ impl HoldingsService {
                 base_currency: base_currency.to_string(),
                 translate_observed_basis: latest_snapshot.source
                     != snapshot::SnapshotSource::Calculated,
-                option_expiration: asset_info.option_expiration,
                 fx_rate: None,
                 market_value: MonetaryValue::unavailable(),
                 cost_basis: Some(basis),
@@ -730,11 +726,6 @@ impl HoldingsService {
                 classifications: None,
             };
 
-            let gross = MonetaryValue::new(
-                Some(amount),
-                super::holdings_accounting::recorded(Some(amount), currency, base_currency),
-            )
-            .abs();
             let holding_view = Holding {
                 id: format!("CASH-{}-{}", account_id, currency),
                 account_id: account_id.to_string(),
@@ -749,7 +740,6 @@ impl HoldingsService {
                 local_currency: currency.clone(),
                 base_currency: base_currency.to_string(),
                 translate_observed_basis: false,
-                option_expiration: None,
                 fx_rate: None,
                 market_value: MonetaryValue::new(
                     Some(amount),
@@ -774,8 +764,8 @@ impl HoldingsService {
                     Some(amount),
                     super::holdings_accounting::recorded(Some(amount), currency, base_currency),
                 )),
-                gross_cost_basis: Some(gross.clone()),
-                gross_return_basis: Some(gross),
+                gross_cost_basis: None,
+                gross_return_basis: None,
                 day_change: Some(MonetaryValue::zero()),
                 day_change_pct: Some(Decimal::ZERO),
                 prev_close_value: Some(MonetaryValue::new(
@@ -978,7 +968,7 @@ pub(super) fn gain_pct(
 }
 
 /// The local amount a percentage divides by: the gross basis, or the signed
-/// one for a row built without it.
+/// one for cash, which has no long or short side.
 fn percent_basis(gross: Option<&MonetaryValue>, signed: Option<&MonetaryValue>) -> Option<Decimal> {
     gross.or(signed).and_then(|basis| basis.local)
 }
@@ -1550,7 +1540,6 @@ impl HoldingsServiceTrait for HoldingsService {
                 local_currency: position.currency.clone(),
                 base_currency: base_currency.to_string(),
                 translate_observed_basis: false,
-                option_expiration: asset.option_expiration(),
                 fx_rate: None,
                 market_value: MonetaryValue::unavailable(),
                 cost_basis: Some(MonetaryValue::new(
@@ -1602,7 +1591,6 @@ impl HoldingsServiceTrait for HoldingsService {
                 local_currency: currency.clone(),
                 base_currency: base_currency.to_string(),
                 translate_observed_basis: false,
-                option_expiration: None,
                 fx_rate: None,
                 market_value: MonetaryValue::new(
                     Some(amount),
@@ -3732,38 +3720,12 @@ mod tests {
             assert_eq!(row.total_gain_pct, Some(dec!(-0.03654485)));
         }
 
-        #[tokio::test]
-        async fn return_percent_counts_one_accounts_covered_short_and_later_long_whole() {
-            let both = account("both", "CAD", TrackingMode::Transactions);
-            let fixture = Fixture::with_quote(
-                short_covered_then_long(&both.id, &both.id),
-                Vec::new(),
-                "CAD",
-                dec!(120),
-            );
-            let _clock = crate::utils::clock::freeze(fixture.now);
-            let (coordinator, holdings, _) = fixture.services(vec![both.clone()]);
-            run(&coordinator).await;
-            let row = holding(&holdings, &both.id).await;
-            assert_eq!(row.total_gain, Some(money(dec!(-21), dec!(-21))));
-            assert_eq!(row.return_basis, Some(money(dec!(1), dec!(1))));
-            assert_eq!(row.gross_return_basis, Some(money(dec!(201), dec!(201))));
-            assert_eq!(row.total_gain_pct, Some(dec!(-0.10447761)));
-            assert_eq!(row.realized_gain_pct, Some(dec!(-0.4)));
-        }
-
         /// A call bought for 500 that expired on 2025-01-10 with no expiry
-        /// recorded. Its last quote, 8, was taken after the expiry. Without
-        /// metadata, only its OCC instrument symbol gives the expiration.
-        fn expired_call_fixture(account: &str, metadata: bool) -> Fixture {
+        /// recorded. Its last quote, 8, was taken after the expiry.
+        fn expired_call_fixture(account: &str) -> Fixture {
             let mut asset = test_asset(ASSET_ID, "CAD", InstrumentType::Option);
             asset.quote_ccy = "CAD".into();
-            if metadata {
-                asset.metadata = Some(json!({ "option": { "expiration": "2025-01-10" } }));
-            } else {
-                asset.display_code = Some("My call".into());
-                asset.instrument_symbol = Some("AAPL250110C00150000".into());
-            }
+            asset.metadata = Some(json!({ "option": { "expiration": "2025-01-10" } }));
             let mut purchase = buy(account, "CAD", dec!(5));
             purchase.amount = Some(dec!(500));
             Fixture::with_asset(vec![purchase], Vec::new(), asset, dec!(8))
@@ -3773,19 +3735,8 @@ mod tests {
         // page finds the position to record the expiry against.
         #[tokio::test]
         async fn asset_read_keeps_an_expired_option_still_held() {
-            assert_asset_read_keeps_the_expired_call(true).await;
-        }
-
-        // The asset's read values the contract at zero by the same expiration
-        // as the history, also when only its instrument symbol gives it.
-        #[tokio::test]
-        async fn asset_read_reads_the_expiration_from_the_instrument_symbol() {
-            assert_asset_read_keeps_the_expired_call(false).await;
-        }
-
-        async fn assert_asset_read_keeps_the_expired_call(metadata: bool) {
             let account = account("options", "CAD", TrackingMode::Transactions);
-            let fixture = expired_call_fixture(&account.id, metadata);
+            let fixture = expired_call_fixture(&account.id);
             let _clock = crate::utils::clock::freeze(fixture.now);
             let (coordinator, holdings, _) = fixture.services(vec![account.clone()]);
             run(&coordinator).await;
@@ -7038,7 +6989,6 @@ mod tests {
             local_currency: "GBp".to_string(),
             base_currency: "GBP".to_string(),
             translate_observed_basis: false,
-            option_expiration: None,
             fx_rate: Some(dec!(0.01)),
             market_value: MonetaryValue::new(dec!(3090), dec!(30.9)),
             cost_basis: Some(MonetaryValue::new(dec!(3000), dec!(30))),
@@ -7141,7 +7091,6 @@ mod tests {
             local_currency: "GBp".to_string(),
             base_currency: "GBP".to_string(),
             translate_observed_basis: false,
-            option_expiration: None,
             fx_rate: Some(dec!(0.01)),
             market_value: MonetaryValue::new(dec!(1000), dec!(10)),
             cost_basis: Some(MonetaryValue::new(dec!(1000), dec!(10))),

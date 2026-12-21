@@ -2,7 +2,17 @@ import type { Holding } from "@/lib/types";
 import { describe, expect, it } from "vitest";
 import { getAssetProfileHolding } from "./asset-profile-holding";
 
-const position = (overrides: Partial<Holding> = {}): Holding => ({
+/** A long on its own: its gross bases are the signed ones. */
+const position = (overrides: Partial<Holding> = {}): Holding => {
+  const holding = signedPosition(overrides);
+  return {
+    ...holding,
+    grossCostBasis: holding.grossCostBasis ?? holding.costBasis,
+    grossReturnBasis: holding.grossReturnBasis ?? holding.returnBasis,
+  };
+};
+
+const signedPosition = (overrides: Partial<Holding>): Holding => ({
   id: "AGG-asset-1",
   accountId: "TOTAL",
   holdingType: "security",

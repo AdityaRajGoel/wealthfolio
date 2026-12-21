@@ -36,17 +36,18 @@ export function getAssetProfileHolding(holdings: Holding[], assetId: string): Ho
   const totalReturn = sum("totalReturn");
   const returnBasis = sum("returnBasis");
   // Percentages divide by each side's whole cost, so that a short and a long
-  // do not cancel; rows from an older server carry only the signed bases.
-  const hasGross = positions.every((holding) => holding.grossReturnBasis != null);
-  const grossReturnBasis = hasGross ? sum("grossReturnBasis") : null;
-  const basis = (hasGross ? grossReturnBasis : returnBasis)?.local ?? null;
-  const openCost = (hasGross ? current.grossCostBasis : current.costBasis)?.local;
+  // do not cancel.
+  const grossReturnBasis = sum("grossReturnBasis");
+  const basis = grossReturnBasis?.local ?? null;
 
   return {
     ...current,
     income,
     realizedGain,
-    realizedGainPct: percentage(realizedGain, subtractAmounts(basis, openCost)),
+    realizedGainPct: percentage(
+      realizedGain,
+      subtractAmounts(basis, current.grossCostBasis?.local),
+    ),
     totalGain,
     totalGainPct: percentage(totalGain, basis),
     totalReturn,

@@ -1,6 +1,6 @@
 import { parseDateTimeInTimezone } from "@wealthfolio/ui";
 import i18n from "i18next";
-import { Account, Asset, ActivityCreate, Holding, LatestQuoteSnapshot } from "@/lib/types";
+import { Asset, LatestQuoteSnapshot } from "@/lib/types";
 import { parseOccSymbol } from "@/lib/occ-symbol";
 import { resolveDisplayTimezone } from "@/lib/utils";
 
@@ -28,12 +28,12 @@ const getDateStringInTimezone = (timezone?: string | null): string => {
   return `${year}-${month}-${day}`;
 };
 
-/** An option's expiration (YYYY-MM-DD): from its metadata, else its OCC symbol. */
-export const getOptionExpiration = (asset: Asset): string | null => {
+export const isExpiredOptionAsset = (asset: Asset, timezone?: string | null): boolean => {
   if (asset.instrumentType !== "OPTION") {
-    return null;
+    return false;
   }
 
+  const today = getDateStringInTimezone(timezone);
   const option = asset.metadata?.option as { expiration?: unknown } | undefined;
   const metadataExpiration =
     typeof option?.expiration === "string" && /^\d{4}-\d{2}-\d{2}$/.test(option.expiration)
@@ -41,9 +41,10 @@ export const getOptionExpiration = (asset: Asset): string | null => {
       : null;
   const parsedExpiration =
     parseOccSymbol(asset.instrumentSymbol ?? "")?.expiration ??
-    parseOccSymbol(asset.displayCode ?? "")?.expiration ??
-    parseOccSymbol(asset.id)?.expiration;
-  return metadataExpiration ?? parsedExpiration ?? null;
+    parseOccSymbol(asset.displayCode ?? "")?.expiration;
+  const expiration = metadataExpiration ?? parsedExpiration;
+
+  return !!expiration && expiration < today;
 };
 
 /**
@@ -53,45 +54,6 @@ export const getOptionExpiration = (asset: Asset): string | null => {
 export const optionExpiryInstant = (day: string, timezone?: string | null): string =>
   parseDateTimeInTimezone(`${day}T23:59:59`, resolveDisplayTimezone(timezone))?.toISOString() ??
   day;
-
-export const isExpiredOptionAsset = (asset: Asset, timezone?: string | null): boolean => {
-  const expiration = getOptionExpiration(asset);
-  return !!expiration && expiration < getDateStringInTimezone(timezone);
-};
-
-/**
- * The OPTION_EXPIRY activities that close each account's open contracts, long
- * or short. The quantity is the number of contracts, without its sign. An
- * account tracked by holdings takes its positions from its snapshots, which
- * activities do not change, so it gets none, nor does an account not loaded.
- */
-export const optionExpiryActivities = (
-  holdings: Pick<Holding, "accountId" | "quantity" | "localCurrency">[],
-  accounts: Pick<Account, "id" | "trackingMode">[],
-  assetId: string,
-  activityDate: string,
-  newId: () => string,
-): ActivityCreate[] =>
-  holdings
-    .filter(
-      (h) =>
-        h.quantity !== 0 &&
-        accounts.some(
-          (account) => account.id === h.accountId && account.trackingMode !== "HOLDINGS",
-        ),
-    )
-    .map((h) => ({
-      idempotencyKey: newId(),
-      accountId: h.accountId,
-      activityType: "ADJUSTMENT",
-      subtype: "OPTION_EXPIRY",
-      activityDate,
-      asset: { id: assetId },
-      quantity: String(Math.abs(h.quantity)),
-      unitPrice: "0",
-      fee: "0",
-      currency: h.localCurrency,
-    }));
 
 export const isStaleQuote = (snapshot?: LatestQuoteSnapshot, asset?: ParsedAsset): boolean => {
   if (!snapshot || asset?.isActive === false) {

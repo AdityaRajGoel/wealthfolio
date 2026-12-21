@@ -262,7 +262,6 @@ mod tests {
             local_currency: currency.into(),
             base_currency: "CAD".into(),
             translate_observed_basis: false,
-            option_expiration: None,
             fx_rate: None,
             market_value: MonetaryValue::new(Decimal::from(amount), base.map(Decimal::from)),
             cost_basis: None,

@@ -31,35 +31,29 @@ function percentFromBasis(amount: number | null, basis: number | null): number |
   return amount === 0 ? 0 : null;
 }
 
-/** The bases a percentage divides by: each long or short side at its whole
- * cost, so that they do not cancel, or the signed ones from an older server. */
-function percentBases(holding: HoldingPerformanceValues) {
-  if (holding.grossReturnBasis == null) {
-    return { cost: holding.costBasis, total: holding.returnBasis };
-  }
-  return { cost: holding.grossCostBasis, total: holding.grossReturnBasis };
-}
-
 /** Returns the FX-inclusive performance percentage for a base-currency amount. */
 export function getBaseHoldingPerformancePercent(
   holding: HoldingPerformanceValues,
   metric: HoldingPerformanceMetric,
 ): number | null {
-  const bases = percentBases(holding);
+  // Each long or short side at its whole cost, so that they do not cancel.
+  // Cash has no sides and carries only the signed bases.
+  const cost = holding.grossCostBasis ?? holding.costBasis;
+  const total = holding.grossReturnBasis ?? holding.returnBasis;
   if (metric === "unrealizedGain") {
-    if (holding.unrealizedGain == null || bases.cost == null) return null;
-    return percentFromBasis(holding.unrealizedGain.base, bases.cost.base);
+    if (holding.unrealizedGain == null || cost == null) return null;
+    return percentFromBasis(holding.unrealizedGain.base, cost.base);
   }
 
   if (metric === "realizedGain") {
-    if (holding.realizedGain == null || bases.total == null) return null;
-    const disposedBasis = subtractAmounts(bases.total.base, bases.cost?.base);
+    if (holding.realizedGain == null || total == null) return null;
+    const disposedBasis = subtractAmounts(total.base, cost?.base);
     return percentFromBasis(holding.realizedGain.base, disposedBasis);
   }
 
   const amount = metric === "totalReturn" ? holding.totalReturn : holding.totalGain;
-  if (amount == null || bases.total == null) return null;
-  return percentFromBasis(amount.base, bases.total.base);
+  if (amount == null || total == null) return null;
+  return percentFromBasis(amount.base, total.base);
 }
 
 /** Selects the percentage matching base-currency values for a performance mode. */

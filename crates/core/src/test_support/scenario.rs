@@ -178,7 +178,7 @@ pub struct AssetSpec {
     #[serde(default)]
     pub alternative: bool,
     /// The engine harness's expiration fact for an option contract; core
-    /// reads it from the asset's metadata, as it does in the app.
+    /// reads it from the asset's OCC symbol, as it does in the app.
     #[serde(default)]
     pub option_expiration: Option<NaiveDate>,
 }
@@ -359,20 +359,6 @@ fn default_observed_source() -> String {
 }
 fn default_recalc_mode() -> String {
     "FULL".to_string()
-}
-
-fn asset_metadata(spec: &AssetSpec) -> Option<serde_json::Value> {
-    let mut metadata = serde_json::Map::new();
-    if let Some(multiplier) = spec.contract_multiplier {
-        metadata.insert("contractMultiplier".into(), json!(multiplier.0.to_string()));
-    }
-    if let Some(expiration) = spec.option_expiration {
-        metadata.insert(
-            "option".into(),
-            json!({ "expiration": expiration.to_string() }),
-        );
-    }
-    (!metadata.is_empty()).then_some(serde_json::Value::Object(metadata))
 }
 
 /// Loads and validates one scenario file. Panics with the file path on any
@@ -702,7 +688,9 @@ impl Scenario {
                     name: spec.name.clone().or_else(|| Some(symbol.clone())),
                     display_code: Some(symbol.clone()),
                     notes: None,
-                    metadata: asset_metadata(spec),
+                    metadata: spec.contract_multiplier.map(
+                        |multiplier| json!({ "contractMultiplier": multiplier.0.to_string() }),
+                    ),
                     is_active: true,
                     quote_mode,
                     quote_ccy: spec.quote_ccy.clone(),
