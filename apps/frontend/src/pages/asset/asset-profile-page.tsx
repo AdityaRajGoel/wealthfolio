@@ -1,5 +1,10 @@
 import { getCategoryLabel } from "@/lib/taxonomy-labels";
-import { getOptionExpiration, isExpiredOptionAsset, optionExpiryActivities } from "./asset-utils";
+import {
+  getOptionExpiration,
+  isExpiredOptionAsset,
+  optionExpiryActivities,
+  optionExpiryInstant,
+} from "./asset-utils";
 import { createActivity, getAssetHoldings, getAssetLots, searchActivities } from "@/adapters";
 import { ActionPalette, type ActionPaletteGroup } from "@/components/action-palette";
 import { AssetLogoDialog } from "@/components/asset-logo/asset-logo-dialog";
@@ -539,8 +544,11 @@ export const AssetProfilePage = () => {
         accountHoldings,
         accounts,
         assetId,
-        (assetProfile && getOptionExpiration(assetProfile)) ??
-          new Date().toISOString().split("T")[0],
+        optionExpiryInstant(
+          (assetProfile && getOptionExpiration(assetProfile)) ??
+            new Date().toISOString().split("T")[0],
+          settings?.timezone,
+        ),
         () => generateId("option-expiry"),
       );
       if (activities.length === 0) throw new Error(t("asset:profile.no_open_positions"));

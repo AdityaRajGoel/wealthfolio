@@ -1,3 +1,4 @@
+import { parseDateTimeInTimezone } from "@wealthfolio/ui";
 import i18n from "i18next";
 import { Account, Asset, ActivityCreate, Holding, LatestQuoteSnapshot } from "@/lib/types";
 import { parseOccSymbol } from "@/lib/occ-symbol";
@@ -44,6 +45,14 @@ export const getOptionExpiration = (asset: Asset): string | null => {
     parseOccSymbol(asset.id)?.expiration;
   return metadataExpiration ?? parsedExpiration ?? null;
 };
+
+/**
+ * When an expiry on `day` (YYYY-MM-DD) is recorded: the end of that day, so it
+ * also closes contracts opened during it.
+ */
+export const optionExpiryInstant = (day: string, timezone?: string | null): string =>
+  parseDateTimeInTimezone(`${day}T23:59:59`, resolveDisplayTimezone(timezone))?.toISOString() ??
+  day;
 
 export const isExpiredOptionAsset = (asset: Asset, timezone?: string | null): boolean => {
   const expiration = getOptionExpiration(asset);
