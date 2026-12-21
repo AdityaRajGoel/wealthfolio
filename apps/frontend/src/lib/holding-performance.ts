@@ -37,7 +37,6 @@ export function getBaseHoldingPerformancePercent(
   metric: HoldingPerformanceMetric,
 ): number | null {
   // Each long or short side at its whole cost, so that they do not cancel.
-  // Cash has no sides and carries only the signed bases.
   const cost = holding.grossCostBasis ?? holding.costBasis;
   const total = holding.grossReturnBasis ?? holding.returnBasis;
   if (metric === "unrealizedGain") {

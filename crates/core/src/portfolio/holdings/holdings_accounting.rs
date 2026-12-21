@@ -254,6 +254,8 @@ pub(super) fn apply_history(
         if holding.holding_type == HoldingType::Cash {
             holding.income = Some(MonetaryValue::zero());
             holding.return_basis = holding.cost_basis.clone();
+            holding.gross_cost_basis = holding.cost_basis.as_ref().map(MonetaryValue::abs);
+            holding.gross_return_basis = holding.gross_cost_basis.clone();
             refresh_total_return(holding);
             continue;
         }

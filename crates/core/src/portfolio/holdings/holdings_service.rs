@@ -968,7 +968,7 @@ pub(super) fn gain_pct(
 }
 
 /// The local amount a percentage divides by: the gross basis, or the signed
-/// one for cash, which has no long or short side.
+/// one for a row built without it.
 fn percent_basis(gross: Option<&MonetaryValue>, signed: Option<&MonetaryValue>) -> Option<Decimal> {
     gross.or(signed).and_then(|basis| basis.local)
 }
@@ -3595,6 +3595,43 @@ mod tests {
                 ),
                 trade("long-buy", long, ACTIVITY_TYPE_BUY, None, dec!(101), 4),
             ]
+        }
+
+        #[tokio::test]
+        async fn cash_held_in_two_accounts_keeps_its_zero_percent() {
+            let first = account("first", "CAD", TrackingMode::Transactions);
+            let second = account("second", "CAD", TrackingMode::Transactions);
+            let deposit = |id: &str, account: &str| {
+                test_income_activity(
+                    id,
+                    account,
+                    None,
+                    "DEPOSIT",
+                    dec!(100),
+                    "CAD",
+                    NaiveDate::from_ymd_opt(2025, 1, 2).unwrap(),
+                )
+            };
+            let fixture = Fixture::with_quote(
+                vec![deposit("d1", &first.id), deposit("d2", &second.id)],
+                Vec::new(),
+                "CAD",
+                dec!(1),
+            );
+            let _clock = crate::utils::clock::freeze(fixture.now);
+            let (coordinator, holdings, _) = fixture.services(vec![first.clone(), second.clone()]);
+            run(&coordinator).await;
+            let rows = holdings
+                .get_holdings_for_accounts(&[first.id, second.id], "CAD", "portfolio")
+                .await
+                .unwrap();
+            assert_eq!(rows.len(), 1);
+            let cash = &rows[0];
+            assert_eq!(cash.market_value, money(dec!(200), dec!(200)));
+            assert_eq!(cash.gross_return_basis, Some(money(dec!(200), dec!(200))));
+            assert_eq!(cash.unrealized_gain_pct, Some(dec!(0)));
+            assert_eq!(cash.total_gain_pct, Some(dec!(0)));
+            assert_eq!(cash.total_return_pct, Some(dec!(0)));
         }
 
         #[tokio::test]
